@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>接球小游戏</title>
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0f0f1a;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  .game-wrapper {
+    background: #1a1a2e;
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 0 60px rgba(100, 100, 255, 0.15);
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 4px 16px 4px;
+    color: #c8c8e8;
+  }
+  .header h1 {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .score-area {
+    display: flex;
+    gap: 24px;
+    font-size: 18px;
+  }
+  .score-area span {
+    color: #8888bb;
+  }
+  .score-area strong {
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  canvas {
+    display: block;
+    border-radius: 10px;
+    background: #16213e;
+    cursor: none;
+    width: 600px;
+    height: 450px;
+  }
+  .controls-hint {
+    display: flex;
+    justify-content: space-between;
+    padding-top: 12px;
+    font-size: 13px;
+    color: #555577;
+  }
+  .btn-restart {
+    background: none;
+    border: 1px solid #444466;
+    color: #aaaacc;
+    padding: 4px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.2s;
+  }
+  .btn-restart:hover {
+    background: #2a2a44;
+    border-color: #6666aa;
+    color: #fff;
+  }
+  @media (max-width: 660px) {
+    .game-wrapper { padding: 12px; border-radius: 12px; }
+    canvas { width: 100%; height: auto; aspect-ratio: 600/450; }
+    .header h1 { font-size: 18px; }
+    .score-area { font-size: 15px; gap: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="game-wrapper">
+  <div class="header">
+    <h1>🎯 接球</h1>
+    <div class="score-area">
+      <div>得分 <strong id="scoreDisplay">0</strong></div>
+      <div>连击 <strong id="comboDisplay">0</strong></div>
+    </div>
+  </div>
+  <canvas id="gameCanvas" width="600" height="450"></canvas>
+  <div class="controls-hint">
+    <span>← → / A D / 鼠标移动</span>
+    <button class="btn-restart" id="restartBtn">重新开始</button>
+  </div>
+</div>
+<script>
+// ─── canvas setup ──────────────────────────────────────────
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreSpan = document.getElementById('scoreDisplay');
+const comboSpan = document.getElementById('comboDisplay');
+
+// ─── constants ─────────────────────────────────────────────
+const W = 600, H = 450;
+const PADDLE_W = 90;
+const PADDLE_H = 14;
+const PADDLE_RADIUS = 7;
+const BALL_RADIUS = 10;
+const BASE_SPEED = 2.2;
+const MAX_BALLS = 5;
+const SPAWN_INTERVAL = 900;
+
+// ─── state ─────────────────────────────────────────────────
+let game = null;
+
+function initGame() {
+  game = {
+    paddle: { x: W / 2, y: H - 30 },
+    balls: [],
+    score: 0,
+    combo: 0,
+    maxCombo: 0,
+    gameOver: false,
+    lastSpawn: 0,
+    speed: BASE_SPEED,
+    spawnCount: 0,
+    particles: [],
+    shake: 0,
+  };
+  updateUI();
+}
+
+// ─── ball colours ──────────────────────────────────────────
+const BALL_COLORS = [
+  '#ff6b6b', '#ffa94d', '#ffd43b', '#69db7c',
+  '#4dabf7', '#9775fa', '#f06595', '#20c997',
+  '#748ffc', '#ff922b',
+];
+
+// ─── particle system ───────────────────────────────────────
+function spawnParticles(x, y, color, count = 14) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1.5 + Math.random() * 3.5;
+    game.particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 1,
+      life: 1,
+      decay: 0.015 + Math.random() * 0.025,
+      size: 2 + Math.random() * 4,
+      color,
+    });
+  }
+}
+
+function updateParticles() {
+  for (let i = game.particles.length - 1; i >= 0; i--) {
+    const p = game.particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.08;
+    p.life -= p.decay;
+    if (p.life <= 0) game.particles.splice(i, 1);
+  }
+}
+
+// ─── ball spawning ─────────────────────────────────────────
+function spawnBall() {
+  if (game.balls.length >= MAX_BALLS) return;
+  const margin = BALL_RADIUS + 4;
+  let sx = margin + Math.random() * (W - margin * 2);
+  // avoid spawning directly on another ball
+  for (const b of game.balls) {
+    if (Math.abs(b.x - sx) < BALL_RADIUS * 3) {
+      const shift = (Math.random() > 0.5 ? 1 : -1) * BALL_RADIUS * 3;
+      const nx = sx + shift;
+      if (nx > margin && nx < W - margin) sx = nx;
+    }
+  }
+  const color = BALL_COLORS[Math.floor(Math.random() * BALL_COLORS.length)];
+  const angle = (Math.random() - 0.5) * 0.6;
+  game.balls.push({
+    x: sx,
+    y: -BALL_RADIUS,
+    vx: Math.sin(angle) * 0.8,
+    vy: game.speed,
+    color,
+    radius: BALL_RADIUS,
+  });
+  game.spawnCount++;
+  // gradually increase difficulty
+  if (game.spawnCount > 0 && game.spawnCount % 10 === 0) {
+    game.speed = Math.min(game.speed + 0.25, 5.5);
+  }
+}
+
+// ─── paddle movement ───────────────────────────────────────
+let mouseX = W / 2;
+let keys = { left: false, right: false };
+
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  mouseX = (e.clientX - rect.left) * scaleX;
+});
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  mouseX = (e.touches[0].clientX - rect.left) * scaleX;
+}, { passive: false });
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+});
+document.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+});
+
+// ─── restart ───────────────────────────────────────────────
+document.getElementById('restartBtn').addEventListener('click', () => { initGame(); });
+
+// ─── game logic per frame ──────────────────────────────────
+const PADDLE_SPEED = 5.5;
+
+function updateGame(dt) {
+  if (game.gameOver) return;
+
+  // paddle
+  let targetX = game.paddle.x;
+  if (keys.left || keys.right) {
+    if (keys.left) targetX -= PADDLE_SPEED;
+    if (keys.right) targetX += PADDLE_SPEED;
+  } else {
+    targetX = mouseX;
+  }
+  targetX = Math.max(PADDLE_W / 2, Math.min(W - PADDLE_W / 2, targetX));
+  game.paddle.x += (targetX - game.paddle.x) * 0.25;
+
+  // spawn
+  const now = performance.now();
+  if (now - game.lastSpawn > SPAWN_INTERVAL) {
+    spawnBall();
+    game.lastSpawn = now;
+  }
+
+  // balls
+  for (let i = game.balls.length - 1; i >= 0; i--) {
+    const b = game.balls[i];
+    b.x += b.vx;
+    b.y += b.vy;
+    b.vy += 0.035;
+
+    // wall bounces
+    if (b.x - b.radius < 0) { b.x = b.radius; b.vx = Math.abs(b.vx) * 0.7; }
+    if (b.x + b.radius > W) { b.x = W - b.radius; b.vx = -Math.abs(b.vx) * 0.7; }
+
+    // paddle collision check
+    const px = game.paddle.x;
+    const py = game.paddle.y;
+    const dx = b.x - px;
+    const dy = b.y - py;
+    const halfW = PADDLE_W / 2 + b.radius;
+    const halfH = PADDLE_H / 2 + b.radius;
+    if (Math.abs(dx) < halfW && Math.abs(dy) < halfH && b.vy > 0 && b.y + b.radius >= py - PADDLE_H / 2) {
+      // caught!
+      game.score++;
+      game.combo++;
+      if (game.combo > game.maxCombo) game.maxCombo = game.combo;
+      spawnParticles(b.x, py - PADDLE_H / 2, b.color);
+      game.shake = 4;
+      game.balls.splice(i, 1);
+      updateUI();
+      continue;
+    }
+
+    // miss — hit bottom
+    if (b.y - b.radius > H) {
+      game.gameOver = true;
+      game.shake = 12;
+      spawnParticles(b.x, H, '#ff4444', 30);
+      spawnParticles(b.x, H, '#ffaa00', 20);
+      for (const rb of game.balls) {
+        rb.vy = 0; rb.vx = 0;
+      }
+      updateUI();
+      return;
+    }
+  }
+
+  updateParticles();
+  if (game.shake > 0) game.shake *= 0.85;
+  if (game.shake < 0.3) game.shake = 0;
+}
+
+// ─── rendering ─────────────────────────────────────────────
+function draw() {
+  ctx.save();
+
+  // game over — draw overlay only, no shake, no game content
+  if (game.gameOver) {
+    ctx.fillStyle = '#0f0f1a';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.60)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = '#ff6b6b';
+    ctx.font = 'bold 42px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('游戏结束', W / 2, H / 2 - 36);
+
+    ctx.fillStyle = '#c8c8e8';
+    ctx.font = '24px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`最终得分：${game.score}`, W / 2, H / 2 + 26);
+
+    ctx.fillStyle = '#8888bb';
+    ctx.font = '16px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`最高连击：${game.maxCombo}`, W / 2, H / 2 + 62);
+
+    ctx.fillStyle = '#666699';
+    ctx.font = '14px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('点击「重新开始」再来一局', W / 2, H / 2 + 102);
+
+    ctx.restore();
+    return;
+  }
+
+  // screen shake (gameplay only)
+  if (game.shake > 0.5) {
+    const sx = (Math.random() - 0.5) * game.shake;
+    const sy = (Math.random() - 0.5) * game.shake;
+    ctx.translate(sx, sy);
+  }
+
+  // background gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#0a0a1a');
+  grad.addColorStop(0.5, '#16213e');
+  grad.addColorStop(1, '#1a1a2e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(-10, -10, W + 20, H + 20);
+
+  // subtle grid
+  ctx.strokeStyle = 'rgba(100, 100, 200, 0.06)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < H; y += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < W; x += 40) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+
+  // danger zone
+  ctx.fillStyle = 'rgba(255, 60, 60, 0.08)';
+  ctx.fillRect(0, H - 16, W, 16);
+  ctx.strokeStyle = 'rgba(255, 60, 60, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(0, H - 16);
+  ctx.lineTo(W, H - 16);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // balls
+  for (const b of game.balls) {
+    // glow
+    const glow = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.radius * 2.2);
+    glow.addColorStop(0, b.color + '66');
+    glow.addColorStop(1, 'transparent');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ball body
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    ctx.arc(b.x - 3, b.y - 3, b.radius * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // particles
+  for (const p of game.particles) {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // paddle
+  const px = game.paddle.x;
+  const py = game.paddle.y;
+
+  // paddle glow
+  const pGlow = ctx.createRadialGradient(px, py, 0, px, py, PADDLE_W * 0.7);
+  pGlow.addColorStop(0, 'rgba(100, 180, 255, 0.2)');
+  pGlow.addColorStop(1, 'transparent');
+  ctx.fillStyle = pGlow;
+  ctx.beginPath();
+  ctx.arc(px, py, PADDLE_W * 0.7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // paddle body (rounded rect)
+  ctx.fillStyle = '#4dabf7';
+  ctx.shadowColor = 'rgba(77, 171, 247, 0.4)';
+  ctx.shadowBlur = 12;
+  roundRect(ctx, px - PADDLE_W / 2, py - PADDLE_H / 2, PADDLE_W, PADDLE_H, PADDLE_RADIUS);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // paddle highlight stripe
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+  roundRect(ctx, px - PADDLE_W / 2 + 8, py - PADDLE_H / 2 + 3, PADDLE_W - 16, PADDLE_H * 0.35, 3);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+// ─── UI ────────────────────────────────────────────────────
+function updateUI() {
+  scoreSpan.textContent = game.score;
+  comboSpan.textContent = game.gameOver ? '-' : game.combo;
+}
+
+// ─── game loop ─────────────────────────────────────────────
+let lastTime = 0;
+
+function loop(time) {
+  const dt = Math.min(time - lastTime, 32);
+  lastTime = time;
+  updateGame(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ─── start ─────────────────────────────────────────────────
+initGame();
+game.lastSpawn = performance.now();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

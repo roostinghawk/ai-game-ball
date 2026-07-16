@@ -207,8 +207,8 @@ const PADDLE_H = 14;
 const PADDLE_RADIUS = 7;
 const BALL_RADIUS = 10;
 const BASE_SPEED = 2.2;
-const MAX_BALLS = 5;
-const SPAWN_INTERVAL = 900;
+
+const SPAWN_INTERVAL = 400;
 
 // background stars
 const stars = Array.from({ length: 60 }, () => ({
@@ -281,7 +281,7 @@ function updateParticles() {
 
 // ball spawning
 function spawnBall() {
-  if (game.balls.length >= MAX_BALLS) return;
+  if (game.balls.length > 0) return;
   const margin = BALL_RADIUS + 4;
   let sx = margin + Math.random() * (W - margin * 2);
   for (const b of game.balls) {
@@ -296,7 +296,7 @@ function spawnBall() {
   game.balls.push({
     x: sx,
     y: -BALL_RADIUS,
-    vx: Math.sin(angle) * 0.8,
+    vx: Math.sin(angle) * 1.2,
     vy: game.speed,
     color,
     radius: BALL_RADIUS,
@@ -361,8 +361,8 @@ function updateGame(dt) {
     b.y += b.vy;
     b.vy += 0.035;
 
-    if (b.x - b.radius < 0) { b.x = b.radius; b.vx = Math.abs(b.vx) * 0.7; }
-    if (b.x + b.radius > W) { b.x = W - b.radius; b.vx = -Math.abs(b.vx) * 0.7; }
+    if (b.x - b.radius < 0) { b.x = b.radius; b.vx = Math.abs(b.vx); }
+    if (b.x + b.radius > W) { b.x = W - b.radius; b.vx = -Math.abs(b.vx); }
 
     const px = game.paddle.x;
     const py = game.paddle.y;
